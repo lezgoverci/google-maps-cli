@@ -1,0 +1,26 @@
+{
+  "name": "google-maps-cli",
+  "version": "0.1.0",
+  "description": "Reverse-engineered Google Maps business lookup CLI — fetch basic business info from Google Maps without the official API",
+  "type": "module",
+  "bin": {
+    "google-maps-cli": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "undici": "^6.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "vitest": "^1.0.0",
+    "@types/node": "^20.0.0"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "license": "MIT"
+}

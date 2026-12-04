@@ -1,0 +1,137 @@
+#!/usr/bin/env node
+/**
+ * google-maps-cli — Reverse-engineered Google Maps business lookup CLI.
+ *
+ * Fetches basic business information from Google Maps without the official
+ * Google Maps Platform API. Uses endpoints discovered through REA
+ * reverse-engineering of the Google Maps website (see EVIDENCE.md).
+ *
+ * Commands:
+ *   search <query> <location>   Find businesses matching a query near a location
+ *   details <place-id>          Get full information for a business (placeholder)
+ */
+
+import { searchBusinesses } from "./search.js";
+import { formatResults, formatBusiness } from "./output.js";
+import type { OutputFormat } from "./types.js";
+
+function printHelp(): void {
+  console.log(`
+google-maps-cli — Reverse-engineered Google Maps business lookup
+
+Usage:
+  google-maps-cli search <query> <location> [--format table|json|csv] [--limit <n>]
+  google-maps-cli details <place-id>
+  google-maps-cli --help
+
+Options:
+  --format <format>  Output format: table (default), json, csv
+  --limit <n>        Maximum number of results to return (default: 20)
+  --help             Show this help message
+
+Examples:
+  google-maps-cli search "coffee" "Seattle, WA"
+  google-maps-cli search "pizza" "New York, NY" --format json
+  google-maps-cli details /g/11g_nsmll
+
+WARNING: This tool uses undocumented Google Maps endpoints discovered through
+reverse engineering. These endpoints may change or stop working without notice.
+Rate limits may apply. Do not use for commercial or high-volume purposes.
+`);
+}
+
+function parseArgs(argv: string[]): { command: string; args: string[]; options: Record<string, string> } {
+  const options: Record<string, string> = {};
+  const args: string[] = [];
+  let command = "";
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--help" || arg === "-h") {
+      printHelp();
+      process.exit(0);
+    } else if (arg.startsWith("--")) {
+      const eqIdx = arg.indexOf("=");
+      if (eqIdx !== -1) {
+        options[arg.slice(2, eqIdx)] = arg.slice(eqIdx + 1);
+      } else if (i + 1 < argv.length && !argv[i + 1].startsWith("-")) {
+        options[arg.slice(2)] = argv[++i];
+      } else {
+        options[arg.slice(2)] = "true";
+      }
+    } else if (!command) {
+      command = arg;
+    } else {
+      args.push(arg);
+    }
+  }
+
+  return { command, args, options };
+}
+
+async function main(): Promise<void> {
+  const { command, args, options } = parseArgs(process.argv.slice(2));
+
+  if (!command) {
+    printHelp();
+    process.exit(1);
+  }
+
+  const format = (options.format as OutputFormat) ?? "table";
+  const limit = parseInt(options.limit ?? "20", 10) || 20;
+
+  try {
+    switch (command) {
+      case "search": {
+        if (args.length < 2) {
+          console.error("Usage: google-maps-cli search <query> <location>");
+          console.error("Example: google-maps-cli search \"coffee\" \"Seattle, WA\"");
+          process.exit(1);
+        }
+
+        const query = args[0];
+        const location = args[1];
+
+        // TODO: Geocode the location string to lat/lng.
+        // For now, use a hardcoded default (Seattle) and warn the user.
+        const DEFAULT_LAT = 47.6062;
+        const DEFAULT_LNG = -122.3321;
+
+        console.error(`Note: Location geocoding not yet implemented. Using default coordinates (Seattle: ${DEFAULT_LAT}, ${DEFAULT_LNG}).`);
+        console.error(`Searching for "${query}" near "${location}"...\n`);
+
+        const sessionToken = options["session-token"] ?? undefined;
+        const result = await searchBusinesses(query, DEFAULT_LAT, DEFAULT_LNG, limit, sessionToken);
+        console.log(formatResults(result, format));
+        break;
+      }
+
+      case "details": {
+        if (args.length < 1) {
+          console.error("Usage: google-maps-cli details <place-id>");
+          console.error("Example: google-maps-cli details /g/11g_nsmll");
+          process.exit(1);
+        }
+
+        const placeId = args[0];
+        console.error(`Details lookup for place ID "${placeId}" is not yet implemented.`);
+        console.error(`The /maps/rpc/ endpoint was discovered in REA analysis but not yet wired up.`);
+        process.exit(1);
+      }
+
+      default: {
+        console.error(`Unknown command: ${command}`);
+        printHelp();
+        process.exit(1);
+      }
+    }
+  } catch (err) {
+    console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}
+
+main().catch((err) => {
+  console.error(`Fatal: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});
