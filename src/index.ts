@@ -12,6 +12,7 @@
  */
 
 import { searchBusinesses } from "./search.js";
+import { searchBusinessesWithBrowser } from "./browser-client.js";
 import { geocodeLocation } from "./geocode.js";
 import { formatResults, formatBusiness } from "./output.js";
 import type { OutputFormat } from "./types.js";
@@ -21,7 +22,7 @@ function printHelp(): void {
 google-maps-cli — Reverse-engineered Google Maps business lookup
 
 Usage:
-  google-maps-cli search <query> <location> [--format table|json|csv] [--limit <n>]
+  google-maps-cli search <query> <location> [--format table|json|csv] [--limit <n>] [--browser] [--headless]
   google-maps-cli details <place-id>
   google-maps-cli --help
 
@@ -29,6 +30,8 @@ Options:
   --format <format>      Output format: table (default), json, csv
   --limit <n>            Maximum number of results to return (default: 20)
   --session-token <tok>  Session token for vt/pb= endpoint (from REA browser capture)
+  --browser              Use a real Chrome browser (Playwright) to bypass session-context requirement
+  --headless             Run browser in headless mode (default when --browser is used)
   --help                 Show this help message
 
 Examples:
@@ -103,8 +106,22 @@ async function main(): Promise<void> {
         const [lat, lng] = coords;
         console.error(`Resolved "${location}" to ${lat}, ${lng}\n`);
 
+        const useBrowser = options["browser"] === "true";
+        const headless = options["headless"] !== "false";
         const sessionToken = options["session-token"] ?? undefined;
-        const result = await searchBusinesses(query, lat, lng, limit, sessionToken);
+
+        let result: import("./types.js").SearchResult;
+
+        if (useBrowser) {
+          console.error(`Launching Chrome browser for session-aware search...`);
+          result = await searchBusinessesWithBrowser(query, lat, lng, limit, {
+            headless,
+          });
+        } else {
+          console.error(`Using direct HTTP request (may return 400 without session token)...`);
+          result = await searchBusinesses(query, lat, lng, limit, sessionToken);
+        }
+
         console.log(formatResults(result, format));
         break;
       }
