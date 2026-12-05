@@ -11,3 +11,8 @@ coverage/
 
 # Raw REA captures (large; contain request headers and location traces)
 test/fixtures/*-evidence*.json
+
+# Downloaded Google bundles and REA inspection requests (local only)
+test/fixtures/js-app/
+test/fixtures/js-bundles/
+test/fixtures/inspect-*.json

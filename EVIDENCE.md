@@ -10,6 +10,8 @@ Reverse engineer the Google Maps website (`https://www.google.com/maps`) to disc
 
 ## Method
 
+> **Note:** raw captures (`*-evidence*.json`), the downloaded bundles (`js-app/`, `js-bundles/`) and `inspect-*.json` named in this document are **local only**. They were removed from git history on 2026-12-05 (size, request headers, location traces). A fresh clone does not have them; the scenario files and test fixtures are tracked.
+
 1. **Browser scenario capture** — Launched Google Chrome (headless) via REA `capture-browser-scenario`, navigated to Google Maps, captured network traffic including request/response bodies and headers.
    - Evidence: `test/fixtures/gmaps-capture-evidence.json` (page load only)
    - Evidence: `test/fixtures/gmaps-search-evidence.json` (search for "coffee seattle")

@@ -4,6 +4,7 @@ Last updated: 2026-12-05. Read this first if you are an AI coding agent continui
 
 ## State
 
+- Raw captures and downloaded Google bundles are local only and ignored. Git history was rewritten on 2026-12-05 to remove them; do not re-add them.
 - `npm run build` and `npm test` are green.
 - Check `git status` before committing; recent work may be uncommitted.
 - Plain HTTP only. `search <query> [location]` or `search <query> --ll lat,lng`, paged beyond 20, with rate-limit retries.
