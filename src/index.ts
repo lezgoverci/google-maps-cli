@@ -12,6 +12,7 @@
  */
 
 import { searchBusinesses } from "./search.js";
+import { geocodeLocation } from "./geocode.js";
 import { formatResults, formatBusiness } from "./output.js";
 import type { OutputFormat } from "./types.js";
 
@@ -25,9 +26,10 @@ Usage:
   google-maps-cli --help
 
 Options:
-  --format <format>  Output format: table (default), json, csv
-  --limit <n>        Maximum number of results to return (default: 20)
-  --help             Show this help message
+  --format <format>      Output format: table (default), json, csv
+  --limit <n>            Maximum number of results to return (default: 20)
+  --session-token <tok>  Session token for vt/pb= endpoint (from REA browser capture)
+  --help                 Show this help message
 
 Examples:
   google-maps-cli search "coffee" "Seattle, WA"
@@ -92,16 +94,17 @@ async function main(): Promise<void> {
         const query = args[0];
         const location = args[1];
 
-        // TODO: Geocode the location string to lat/lng.
-        // For now, use a hardcoded default (Seattle) and warn the user.
-        const DEFAULT_LAT = 47.6062;
-        const DEFAULT_LNG = -122.3321;
-
-        console.error(`Note: Location geocoding not yet implemented. Using default coordinates (Seattle: ${DEFAULT_LAT}, ${DEFAULT_LNG}).`);
-        console.error(`Searching for "${query}" near "${location}"...\n`);
+        console.error(`Geocoding "${location}"...`);
+        const coords = await geocodeLocation(location);
+        if (!coords) {
+          console.error(`Error: Could not geocode location "${location}".`);
+          process.exit(1);
+        }
+        const [lat, lng] = coords;
+        console.error(`Resolved "${location}" to ${lat}, ${lng}\n`);
 
         const sessionToken = options["session-token"] ?? undefined;
-        const result = await searchBusinesses(query, DEFAULT_LAT, DEFAULT_LNG, limit, sessionToken);
+        const result = await searchBusinesses(query, lat, lng, limit, sessionToken);
         console.log(formatResults(result, format));
         break;
       }

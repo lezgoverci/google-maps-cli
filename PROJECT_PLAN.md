@@ -207,10 +207,22 @@ Save `EVIDENCE.md` with:
 
 ## Next Steps
 
-1. Wait for `opencode-skill-creator` install to finish, then use it to draft the `google-maps-cli` agent skill.
-2. Begin Phase 1: capture HAR and analyze Google Maps JS bundles with REA.
-3. Implement Phase 3 CLI once endpoints are discovered.
-4. Write tests and preserve evidence in `EVIDENCE.md`.
+**Completed:**
+- Phase 1: REA recon of Google Maps (browser captures, JS bundle analysis)
+- Phase 2: API contract defined (`vt/pb=` endpoint, protobuf response format)
+- Phase 3: CLI implemented (search command, table/JSON/CSV output, geocoding)
+- Phase 4: Agent skill created at `.opencode/skills/google-maps-cli/SKILL.md`
+- Phase 5: Tests written (13 tests passing), evidence preserved in `EVIDENCE.md`
+
+**Remaining:**
+1. **Browser session integration** — The `vt/pb=` endpoint requires full browser session context (cookies, TLS fingerprint). Without it, Google returns HTTP 400. Options:
+   - Integrate with Playwright to launch a browser and extract session cookies
+   - Use the `opencode-skill-creator` skill to refine the agent skill
+   - Accept the limitation and document it (done in EVIDENCE.md)
+
+2. **Details endpoint** — Wire up `/maps/rpc/` for place details lookup (discovered in REA analysis but not implemented)
+
+3. **Refine the agent skill** — Use `opencode-skill-creator` to evaluate and optimize the SKILL.md description
 
 ---
 

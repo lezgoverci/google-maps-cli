@@ -105,7 +105,7 @@ Three bundles downloaded from Google Maps:
 
 - The `vt/pb=` endpoint uses Google's internal protobuf wire format encoded in URL parameters — not documented publicly and subject to change without notice.
 - Response is protobuf-encoded JSON (nested arrays), not standard JSON — requires custom parsing.
-- Session tokens and tracking parameters may expire or be tied to specific browser sessions.
+- **Session context requirement:** Session tokens (`!27m...!299...m...`) are bound to the browser's TLS/cookie context. Even with a valid session token captured from a live browser, the endpoint returns HTTP 400 when called from a plain HTTP client (undici/curl) because Google validates the full browser session context (cookies, TLS fingerprint, etc.). This means the CLI cannot currently make successful live requests without browser integration.
 - Rate limits may apply; no official SLA.
 - Some JS analysis was truncated due to resource constraints (obfuscated code, member-mutation analysis limits).
 - No `/maps/rpc/` RPC calls were observed during a basic search — the RPC endpoint exists in JS but may be used for other operations (place details, reviews, etc.).

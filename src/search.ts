@@ -82,8 +82,10 @@ function stripXssiPrefix(text: string): string {
  * The array indices correspond to specific fields (determined through REA
  * evidence). This parser is best-effort and may miss fields as Google
  * changes the format.
+ *
+ * Exported for testing.
  */
-function parseSearchResponse(text: string, query: string): SearchResult {
+export function parseSearchResponse(text: string, query: string): SearchResult {
   const cleaned = stripXssiPrefix(text.trim());
 
   let parsed: unknown;

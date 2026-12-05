@@ -1,0 +1,40 @@
+{
+  "browser": {
+    "mode": "launch",
+    "executable_path": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "headless": true
+  },
+  "start_url": {
+    "url": "https://www.google.com/maps/search/coffee%20portland"
+  },
+  "actions": [
+    {
+      "step_id": "load_search",
+      "action": "goto",
+      "destination": {
+        "url": "https://www.google.com/maps/search/coffee%20portland"
+      },
+      "wait_until": "load"
+    },
+    {
+      "step_id": "wait_for_results",
+      "action": "wait_for_timeout",
+      "duration_ms": 10000
+    }
+  ],
+  "capture": {
+    "after_each_step": ["url"],
+    "at_end": ["url"],
+    "events": ["network"],
+    "network": {
+      "request_body": false,
+      "response_body": false,
+      "header_values": false
+    },
+    "limits": {
+      "max_events": 5000,
+      "max_network_transactions": 512,
+      "max_network_body_bytes": 65536
+    }
+  }
+}
