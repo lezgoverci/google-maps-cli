@@ -3,44 +3,59 @@
  * google-maps-cli — Reverse-engineered Google Maps business lookup CLI.
  *
  * Fetches basic business information from Google Maps without the official
- * Google Maps Platform API. Uses endpoints discovered through REA
- * reverse-engineering of the Google Maps website (see EVIDENCE.md).
+ * Google Maps Platform API. Uses the JSON search endpoint discovered through
+ * REA reverse-engineering of the Google Maps website (see EVIDENCE.md).
  *
  * Commands:
- *   search <query> <location>   Find businesses matching a query near a location
+ *   search <query> [location]   Find businesses matching a query in a place
  *   details <place-id>          Get full information for a business (placeholder)
  */
 
-import { searchBusinesses } from "./search.js";
-import { searchBusinessesWithBrowser } from "./browser-client.js";
+import { searchBusinesses, ResponseShapeError, DEFAULT_SPAN_M, type Viewport } from "./search.js";
+import { haversineKm, parseLatLng } from "./geo.js";
 import { geocodeLocation } from "./geocode.js";
-import { formatResults, formatBusiness } from "./output.js";
-import type { OutputFormat } from "./types.js";
+import { formatResults } from "./output.js";
+import type { OutputFormat, SearchResult } from "./types.js";
+
+/** Options that never take a value, so they cannot swallow the next argument. */
+const BOOLEAN_FLAGS = new Set(["verify"]);
+const VALUE_FLAGS = new Set(["format", "limit", "hl", "gl", "ll", "span"]);
+
+/** Distance (km) between Google's resolved area and Nominatim before `--verify` warns. */
+const VERIFY_WARN_KM = 30;
 
 function printHelp(): void {
   console.log(`
 google-maps-cli — Reverse-engineered Google Maps business lookup
 
 Usage:
-  google-maps-cli search <query> <location> [--format table|json|csv] [--limit <n>] [--browser] [--headless]
+  google-maps-cli search <query> [location] [options]
+  google-maps-cli search <query> --ll <lat,lng> [options]
   google-maps-cli details <place-id>
   google-maps-cli --help
 
 Options:
-  --format <format>      Output format: table (default), json, csv
-  --limit <n>            Maximum number of results to return (default: 20)
-  --session-token <tok>  Session token for vt/pb= endpoint (from REA browser capture)
-  --browser              Use a real Chrome browser (Playwright) to bypass session-context requirement
-  --headless             Run browser in headless mode (default when --browser is used)
-  --help                 Show this help message
+  --format <format>   Output format: table (default), json, csv
+  --limit <n>         Maximum results (default: 20; fetched 20 per request)
+  --ll <lat,lng>      Search around coordinates instead of a place name
+  --span <metres>     Map height for --ll (default: 5000); a bias, not a boundary
+  --hl <lang>         Interface language (default: en)
+  --gl <region>       Region bias, e.g. ph (default: none)
+  --verify            Cross-check Google's resolved area against OpenStreetMap geocoding
+  --help              Show this help message
+
+The place is resolved by Google itself. "search restaurants BGC" searches
+"restaurants in BGC"; without a location or --ll Google uses your IP location.
 
 Examples:
-  google-maps-cli search "coffee" "Seattle, WA"
-  google-maps-cli search "pizza" "New York, NY" --format json
-  google-maps-cli details /g/11g_nsmll
+  google-maps-cli search "restaurants" "BGC"
+  google-maps-cli search "coffee" "Seattle, WA" --format json
+  google-maps-cli search "pizza" "Makati" --verify
+  google-maps-cli search "restaurants" "BGC" --limit 60
+  google-maps-cli search "coffee" --ll 14.5509,121.0510
 
 WARNING: This tool uses undocumented Google Maps endpoints discovered through
-reverse engineering. These endpoints may change or stop working without notice.
+reverse engineering. They may change or stop working without notice.
 Rate limits may apply. Do not use for commercial or high-volume purposes.
 `);
 }
@@ -56,14 +71,18 @@ function parseArgs(argv: string[]): { command: string; args: string[]; options: 
       printHelp();
       process.exit(0);
     } else if (arg.startsWith("--")) {
-      const eqIdx = arg.indexOf("=");
-      if (eqIdx !== -1) {
-        options[arg.slice(2, eqIdx)] = arg.slice(eqIdx + 1);
-      } else if (i + 1 < argv.length && !argv[i + 1].startsWith("-")) {
-        options[arg.slice(2)] = argv[++i];
-      } else {
-        options[arg.slice(2)] = "true";
+      const [name, inline] = arg.slice(2).split(/=(.*)/s);
+      if (BOOLEAN_FLAGS.has(name)) {
+        options[name] = inline ?? "true";
+        continue;
       }
+      if (!VALUE_FLAGS.has(name)) {
+        throw new Error(`Unknown option --${name} (see --help)`);
+      }
+      // A value may start with a single "-" (southern latitudes).
+      const value = inline ?? (argv[i + 1]?.startsWith("--") ? undefined : argv[++i]);
+      if (!value) throw new Error(`Option --${name} needs a value`);
+      options[name] = value;
     } else if (!command) {
       command = arg;
     } else {
@@ -72,6 +91,25 @@ function parseArgs(argv: string[]): { command: string; args: string[]; options: 
   }
 
   return { command, args, options };
+}
+
+async function verifyArea(location: string, result: SearchResult): Promise<void> {
+  if (!result.area) {
+    console.error("Verify: the response has no search area to compare.");
+    return;
+  }
+  try {
+    const coords = await geocodeLocation(location);
+    if (!coords) {
+      console.error(`Verify: OpenStreetMap could not resolve "${location}"; nothing to compare.`);
+      return;
+    }
+    const km = haversineKm(result.area, { lat: coords[0], lng: coords[1] });
+    const note = km > VERIFY_WARN_KM ? "WARNING: Google and OpenStreetMap disagree" : "OK";
+    console.error(`Verify: ${note} (${km.toFixed(1)} km apart; OSM ${coords[0].toFixed(4)}, ${coords[1].toFixed(4)})`);
+  } catch (err) {
+    console.error(`Verify skipped: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 async function main(): Promise<void> {
@@ -88,38 +126,36 @@ async function main(): Promise<void> {
   try {
     switch (command) {
       case "search": {
-        if (args.length < 2) {
-          console.error("Usage: google-maps-cli search <query> <location>");
-          console.error("Example: google-maps-cli search \"coffee\" \"Seattle, WA\"");
+        if (args.length < 1) {
+          console.error("Usage: google-maps-cli search <query> [location]");
+          console.error('Example: google-maps-cli search "restaurants" "BGC"');
           process.exit(1);
         }
 
         const query = args[0];
-        const location = args[1];
-
-        console.error(`Geocoding "${location}"...`);
-        const coords = await geocodeLocation(location);
-        if (!coords) {
-          console.error(`Error: Could not geocode location "${location}".`);
-          process.exit(1);
+        const location = args[1] ?? null;
+        let near: Viewport | undefined;
+        if (options.ll !== undefined) {
+          const point = parseLatLng(options.ll);
+          if (!point) throw new Error(`Invalid --ll "${options.ll}": expected lat,lng`);
+          if (location) throw new Error("Give either a location name or --ll, not both");
+          const span = Number(options.span ?? DEFAULT_SPAN_M);
+          if (!(span > 0)) throw new Error(`Invalid --span "${options.span}": expected metres`);
+          near = { ...point, span };
+        } else if (options.span !== undefined) {
+          throw new Error("--span only applies with --ll");
+        } else if (!location) {
+          console.error("No location given: Google will use your IP location (results near you).");
         }
-        const [lat, lng] = coords;
-        console.error(`Resolved "${location}" to ${lat}, ${lng}\n`);
 
-        const useBrowser = options["browser"] === "true";
-        const headless = options["headless"] !== "false";
-        const sessionToken = options["session-token"] ?? undefined;
+        const result = await searchBusinesses(query, location, { limit, near, hl: options.hl, gl: options.gl });
 
-        let result: import("./types.js").SearchResult;
-
-        if (useBrowser) {
-          console.error(`Launching Chrome browser for session-aware search...`);
-          result = await searchBusinessesWithBrowser(query, lat, lng, limit, {
-            headless,
-          });
-        } else {
-          console.error(`Using direct HTTP request (may return 400 without session token)...`);
-          result = await searchBusinesses(query, lat, lng, limit, sessionToken);
+        console.error(`Query: "${result.query}"`);
+        if (result.area) {
+          console.error(`Google resolved the search area to ${result.area.lat.toFixed(4)}, ${result.area.lng.toFixed(4)}`);
+        }
+        if (options.verify === "true" && location) {
+          await verifyArea(location, result);
         }
 
         console.log(formatResults(result, format));
@@ -129,13 +165,9 @@ async function main(): Promise<void> {
       case "details": {
         if (args.length < 1) {
           console.error("Usage: google-maps-cli details <place-id>");
-          console.error("Example: google-maps-cli details /g/11g_nsmll");
           process.exit(1);
         }
-
-        const placeId = args[0];
-        console.error(`Details lookup for place ID "${placeId}" is not yet implemented.`);
-        console.error(`The /maps/rpc/ endpoint was discovered in REA analysis but not yet wired up.`);
+        console.error(`Details lookup for "${args[0]}" is not yet implemented.`);
         process.exit(1);
       }
 
@@ -146,12 +178,13 @@ async function main(): Promise<void> {
       }
     }
   } catch (err) {
-    console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    const prefix = err instanceof ResponseShapeError ? "Unexpected response from Google: " : "";
+    console.error(`Error: ${prefix}${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
   }
 }
 
 main().catch((err) => {
-  console.error(`Fatal: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
 });

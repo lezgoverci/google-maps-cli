@@ -27,8 +27,23 @@ export interface Business {
   website: string | null;
   /** Human-readable hours (e.g. "Open 24 hours") */
   hours: string | null;
-  /** Raw internal ID from the response */
+  /** Google feature ID ("0x...:0x...") from the response */
   internalId: string | null;
+  /** All category labels, most relevant first (category is the first one) */
+  categories?: string[];
+  /** Current open/closed status text (e.g. "Open · Closes 12 AM") */
+  openStatus?: string | null;
+  /** Knowledge-graph ID (e.g. "/g/11shsxt2nq") */
+  knowledgeGraphId?: string | null;
+}
+
+/**
+ * The map area Google resolved the search to (the response viewport center).
+ * Use it to confirm that a "restaurants in BGC" search really landed in BGC.
+ */
+export interface SearchArea {
+  lat: number;
+  lng: number;
 }
 
 /**
@@ -38,6 +53,8 @@ export interface SearchResult {
   query: string;
   businesses: Business[];
   totalCount: number | null;
+  /** Map area Google resolved the search to, when present in the response */
+  area?: SearchArea | null;
 }
 
 /**

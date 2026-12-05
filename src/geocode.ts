@@ -2,7 +2,9 @@
  * Location geocoding using OpenStreetMap Nominatim (free, no API key).
  *
  * Converts a human-readable location string (e.g. "Seattle, WA") to
- * latitude/longitude coordinates for use with the Google Maps search endpoint.
+ * latitude/longitude coordinates. The search itself does NOT need this: Google
+ * resolves the place from the query text. It is only used by `--verify` to
+ * cross-check the area Google resolved.
  *
  * NOTE: Nominatim has a usage policy — max 1 request per second, and you
  * should include a descriptive User-Agent. See:
@@ -52,10 +54,9 @@ export async function geocodeLocation(location: string): Promise<[number, number
       return null;
     }
 
-    // Prefer city/town results over broader regions
-    const best = results.find(
-      (r) => r.type === "city" || r.type === "town" || r.type === "village"
-    ) ?? results[0];
+    // Nominatim orders results by importance; the first is the best match.
+    // (Preferring cities over neighborhoods picked the wrong place for areas like BGC.)
+    const best = results[0];
 
     return [parseFloat(best.lat), parseFloat(best.lon)];
   } catch (err) {

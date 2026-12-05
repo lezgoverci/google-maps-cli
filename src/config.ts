@@ -16,7 +16,6 @@ export const DEFAULT_HEADERS: Record<string, string> = {
   "Accept-Language": "en-US,en;q=0.9",
   "Referer": "https://www.google.com/maps/",
   "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
-  "X-Requested-With": "XMLHttpRequest",
 };
 
 /**
@@ -33,3 +32,9 @@ export const DEFAULT_LIMIT = 20;
  * Minimum delay (ms) between requests to avoid rate limiting.
  */
 export const MIN_REQUEST_DELAY_MS = 1000;
+
+/** Waits before retrying a 429/503, one entry per retry. */
+export const RETRY_DELAYS_MS = [2000, 4000, 8000];
+
+/** A Retry-After longer than this fails immediately instead of waiting. */
+export const MAX_RETRY_AFTER_MS = 60000;

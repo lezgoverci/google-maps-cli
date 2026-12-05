@@ -22,7 +22,9 @@ Reverse engineer the Google Maps website (`https://www.google.com/maps`) to disc
 
 ## Key Findings
 
-### 1. Search Endpoint (primary discovery)
+### 1. `vt/pb=` tile endpoint (SUPERSEDED — see §6)
+
+> **Correction (2026-12-05):** `vt/pb=` is the map *tile* layer (`categorical-search-results-injection` is an overlay on the map). It is not the search result list and is not what the CLI uses any more. The search endpoint is `search?tbm=map`, documented in §6.
 
 **URL pattern:**
 ```
@@ -43,7 +45,7 @@ https://www.google.com/maps/vt/pb=!1m4!1m3!1i3!2i0!3i1!2m3!1e0!2sm!3i805572696!2
 - `hl`, `gl` — language and region (observed: `en`, `ph`)
 - Various `!23i*` tracking/feature flags
 
-### 2. Search Response Format
+### 2. `vt/pb=` response format (SUPERSEDED — see §6)
 
 **Response encoding:** Protobuf-encoded JSON array, prefixed with `)]}'` (Google XSSI protection).
 
@@ -105,7 +107,7 @@ Three bundles downloaded from Google Maps:
 
 - The `vt/pb=` endpoint uses Google's internal protobuf wire format encoded in URL parameters — not documented publicly and subject to change without notice.
 - Response is protobuf-encoded JSON (nested arrays), not standard JSON — requires custom parsing.
-- **Session context requirement:** Session tokens (`!27m...!299...m...`) are bound to the browser's TLS/cookie context. Even with a valid session token captured from a live browser, the endpoint returns HTTP 400 when called from a plain HTTP client (undici/curl) because Google validates the full browser session context (cookies, TLS fingerprint, etc.). This means the CLI cannot currently make successful live requests without browser integration.
+- **Session context requirement (applies to `vt/pb=` only; `search?tbm=map` works over plain HTTP, see §6):** Session tokens (`!27m...!299...m...`) are bound to the browser's TLS/cookie context. Even with a valid session token captured from a live browser, the endpoint returns HTTP 400 when called from a plain HTTP client (undici/curl) because Google validates the full browser session context (cookies, TLS fingerprint, etc.). This means the CLI cannot currently make successful live requests without browser integration.
 - Rate limits may apply; no official SLA.
 - Some JS analysis was truncated due to resource constraints (obfuscated code, member-mutation analysis limits).
 - No `/maps/rpc/` RPC calls were observed during a basic search — the RPC endpoint exists in JS but may be used for other operations (place details, reviews, etc.).
@@ -124,12 +126,105 @@ Three bundles downloaded from Google Maps:
 | `test/fixtures/js-app/maps-web.js` | Downloaded Google Maps web JS bundle |
 | `test/fixtures/js-app/mapcore-loader.js` | Downloaded mapcore loader JS |
 | `test/fixtures/js-analysis-evidence.json` | REA JavaScript analysis output (36.5 MB) |
+| `test/fixtures/gmaps-bgc-scenario.json` | Browser scenario: search "restaurants in BGC", response bodies on, raised allocation limits |
+| `test/fixtures/gmaps-bgc-evidence.json` | REA capture of that scenario (22 MB). **Local only, not in git**; regenerate from the scenario |
+| `test/fixtures/tbm-map-restaurants-in-bgc.raw.txt` | The decoded `search?tbm=map` response body (live plain-HTTP response), used by the unit tests |
+
+---
+
+## 6. `search?tbm=map` — the JSON search endpoint (2026-12-05)
+
+Found in the earlier captures (`gmaps-session-evidence-2.json` had six
+`search?tbm=map` requests, all HTTP 200) but never used. Response bodies were
+missing from those bundles because REA dropped them at its default allocation
+limits (`max-event-allocation-bytes`, `max-total-event-allocation-bytes`).
+Raising those limits in `gmaps-bgc-scenario.json` retained the body.
+
+### Request
+
+```
+GET https://www.google.com/search?tbm=map&authuser=0&hl=en&gl=ph&q=<query>&pb=<template>
+```
+
+- `pb` is a fixed template (`src/pb-template.ts`) with the query in `!1s<query>`.
+  In a `pb` string `!` is written `*21` and `*` is written `*2A`.
+- Observed Chrome request headers: `accept-language`, `referer`, `user-agent`,
+  `sec-ch-ua*`, `origin`, `downlink`, `rtt`. No cookies are needed.
+- `!7i20` = 20 results per request.
+
+### Verified by experiment (plain `curl`, no cookies, from Cagayan de Oro, PH)
+
+| Test | Result |
+|------|--------|
+| Replay captured URL unchanged | 200, 258,983 bytes, JSON |
+| Swap query to `coffee in Makati` | 200, 20 results, all Makati |
+| Remove the per-session `ei` tokens (`!22m5!1s…!7e81!14m1!3s…!15i…`) | 200, 20 results — tokens are **not** needed |
+| Minimal `pb` (`!1s<q>!7i20!10b1`) | 200 but **no result list** — keep the full template |
+| `restaurants in BGC` | 20 results, all within 14.53–14.58 N, 121.03–121.07 E |
+| `restaurants` with no place | 20 results around Cagayan de Oro (the caller's IP) — **this is the "near me" bug** |
+| `coffee in Seattle, WA`, no `gl` | Seattle results (`gl` is not required) |
+| Viewport block (`!4m9!1m3!1d…!2d<lng>!3d<lat>…`) added to bare `restaurants` | Steers the area (viewport echoed back) but returned only **3** results at altitudes 4000/12000/30000 — not used |
+
+**Root cause of "results near me":** the previous browser client navigated to
+`/maps/search/<query>` with no place (the geocoded lat/lng was "used for
+logging only"), so Google used the IP location. Putting the place in the query
+text ("restaurants in BGC") lets Google resolve it itself.
+
+### Response
+
+`)]}'` XSSI guard, then one JSON array (72 elements at top level). All indices
+below were checked against all 20 results of the BGC fixture.
+
+| Path | Meaning |
+|------|---------|
+| `root[64]` | Result list: array of `[?, place]` (20 entries) |
+| `root[1][0]` | `[altitude, lng, lat]` — the area Google resolved the search to |
+| `place[11]` | Name |
+| `place[39]` | Address (without name); `place[2]` = address lines; `place[18]` = name + address |
+| `place[13]` | Category labels (first = primary) |
+| `place[4][7]` | Rating |
+| `place[4][8]` | Review count (matches the `"N reviews"` text in `place[4][3][1]`). `place[37][1]`, used earlier, is a different number (probably photo count) |
+| `place[9][2]`, `place[9][3]` | Latitude, longitude |
+| `place[178][0][0]` | Phone as displayed; `place[178][0][1]` = `[[text,type],…]` incl. international `+63…` |
+| `place[7][0]` | Website URL (`place[7][1]` = domain) |
+| `place[203][0][0][3][*][0]` | Today's opening hours text (`"8 AM–12 AM"`) |
+| `place[203][1][4][0]` | Open/closed status (`"Open · Closes 12 AM"`) |
+| `place[78]` | Place ID (`ChIJ…`) |
+| `place[89]` | Knowledge-graph ID (`/g/…`) |
+| `place[10]` | Feature ID (`0x…:0x…`) |
+
+Strings contain non-breaking spaces (U+00A0 / U+202F); the parser normalizes them.
+
+### Paging, coordinates, empty results, limits (verified 2026-12-05, plain HTTP)
+
+| Test | Result |
+|------|--------|
+| `!8i20` after `!7i20` | Next 20 results, no overlap with the first page |
+| `--limit 500` paging "restaurants in BGC" | 148 unique places, then the end |
+| `!8i200`, `!8i400` | Empty response |
+| `!4m8!1m3!1d<span>!2d<lng>!3d<lat>!3m2!1i1024!2i768!4f13.1` between `!1s` and `!7i` | 20 results around the point. The earlier 3-result attempt used a `!4m9…!2m0` variant |
+| Same, mid-Pacific point | Google silently returned places near the caller's IP (the CLI rejects this) |
+| Same, sparse area | Google widens the area |
+| 30 searches, 1 s apart, run twice | Run 1 stopped at request 12 with a one-off HTTP 400 (same query then succeeded); run 2: 30 × 200 |
+
+Response shapes:
+
+- **List:** `root[64]`.
+- **Single exact match:** no `root[64]`; the place is at `root[0][1][0][14]`, same indices.
+- **No results:** no `root[64]`, `root[0][1]` has one entry with no `[14]` and a `/search?q=` link at `[12][1]`.
+
+### Not verified / open
+
+- The rate-limit threshold. No 429 or CAPTCHA was observed; the handling is covered by mocked tests only.
+- Behaviour for IPs that get a consent page (EU).
+- Opening hours for the whole week (only today's slot is parsed).
+- The raw fixtures were replaced with plain-HTTP responses; the REA browser capture's body lacks `place[4][8]`.
 
 ---
 
 ## Next Steps for Implementation
 
-1. Build a client that constructs `vt/pb=` search URLs and parses the protobuf-encoded JSON responses.
+1. ~~Build a client that constructs `vt/pb=` search URLs~~ — done with `search?tbm=map` instead (§6).
 2. Implement business detail lookup (place ID → full info) — may require the `/maps/rpc/` endpoint.
 3. Add rate limiting and retry logic.
 4. Create the OpenCode agent skill for using the CLI.

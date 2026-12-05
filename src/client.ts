@@ -1,45 +1,13 @@
 /**
- * HTTP client for the reverse-engineered Google Maps endpoints.
+ * HTTP client for the reverse-engineered Google Maps search endpoint.
  *
- * Uses undici for HTTP requests with browser-like headers observed in REA
- * captures. Implements simple rate-limiting (min delay between requests).
+ * Sends browser-like headers observed in REA captures, keeps a minimum delay
+ * between requests, and backs off when Google signals a rate limit.
  */
 
-import { request, Agent } from "undici";
-import { DEFAULT_HEADERS, REQUEST_TIMEOUT_MS, MIN_REQUEST_DELAY_MS } from "./config.js";
+import { request, type Dispatcher } from "undici";
+import { DEFAULT_HEADERS, REQUEST_TIMEOUT_MS, MIN_REQUEST_DELAY_MS, RETRY_DELAYS_MS, MAX_RETRY_AFTER_MS } from "./config.js";
 
-let lastRequestTime = 0;
-
-/**
- * Ensure a minimum delay between requests to avoid rate limiting.
- */
-async function throttle(): Promise<void> {
-  const now = Date.now();
-  const elapsed = now - lastRequestTime;
-  if (elapsed < MIN_REQUEST_DELAY_MS) {
-    await new Promise((resolve) => setTimeout(resolve, MIN_REQUEST_DELAY_MS - elapsed));
-  }
-  lastRequestTime = Date.now();
-}
-
-const agent = new Agent({
-  bodyTimeout: REQUEST_TIMEOUT_MS,
-  headersTimeout: REQUEST_TIMEOUT_MS,
-  keepAliveTimeout: REQUEST_TIMEOUT_MS,
-});
-
-/**
- * Options for a fetch request.
- */
-export interface FetchOptions {
-  method?: "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD";
-  headers?: Record<string, string>;
-  signal?: AbortSignal;
-}
-
-/**
- * Custom error for Google Maps request failures.
- */
 export class GoogleMapsError extends Error {
   readonly statusCode: number;
 
@@ -50,89 +18,90 @@ export class GoogleMapsError extends Error {
   }
 }
 
-/**
- * Perform an HTTP GET request to the given URL.
- *
- * Returns the response body as a string. Throws on non-2xx responses.
- */
-export async function fetchText(url: string, opts: FetchOptions = {}): Promise<string> {
-  await throttle();
-
-  const headers: Record<string, string> = { ...DEFAULT_HEADERS, ...opts.headers };
-
-  try {
-    const { statusCode, body } = await request(url, {
-      method: opts.method ?? "GET",
-      headers,
-      signal: opts.signal,
-      dispatcher: agent,
-    } as Parameters<typeof request>[1]);
-
-    if (statusCode < 200 || statusCode >= 300) {
-      const bodyText = await body.text?.() ?? "";
-      throw new GoogleMapsError(
-        `Google Maps request failed with status ${statusCode}: ${bodyText.slice(0, 200)}`,
-        statusCode
-      );
-    }
-
-    return await body.text?.() ?? "";
-  } catch (err) {
-    if (err instanceof GoogleMapsError) {
-      throw err;
-    }
-    throw new GoogleMapsError(
-      `Google Maps request failed: ${err instanceof Error ? err.message : String(err)}`,
-      0
-    );
+/** Google refused the request because of its volume. */
+export class RateLimitError extends GoogleMapsError {
+  constructor(message: string, statusCode: number) {
+    super(message, statusCode);
+    this.name = "RateLimitError";
   }
 }
 
+export interface FetchOptions {
+  /** Custom undici dispatcher (used by tests) */
+  dispatcher?: Dispatcher;
+  /** Replaces the real timer (used by tests) */
+  sleep?: (ms: number) => Promise<unknown>;
+}
+
+const realSleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+let lastRequestTime = 0;
+
+/** Retry-After in ms, from either seconds or an HTTP date. */
+function retryAfterMs(header: string | string[] | undefined): number | null {
+  const value = Array.isArray(header) ? header[0] : header;
+  if (!value) return null;
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  return Number.isFinite(ms) ? Math.max(0, ms) : null;
+}
+
 /**
- * Perform an HTTP GET request and return the response as raw bytes.
+ * GET a URL and return the body as text.
+ *
+ * 429 and 503 are retried with increasing delays, and a 400 once (the endpoint
+ * has returned one-off 400s for requests that succeed when repeated). A redirect or body pointing
+ * at Google's "/sorry/" CAPTCHA page is not retried, because waiting a few
+ * seconds does not clear it.
  */
-export async function fetchBytes(url: string, opts: FetchOptions = {}): Promise<Uint8Array> {
-  await throttle();
+export async function fetchText(url: string, opts: FetchOptions = {}): Promise<string> {
+  const sleep = opts.sleep ?? realSleep;
 
-  const headers: Record<string, string> = { ...DEFAULT_HEADERS, ...opts.headers };
+  for (let attempt = 0; ; attempt++) {
+    const wait = MIN_REQUEST_DELAY_MS - (Date.now() - lastRequestTime);
+    if (wait > 0) await sleep(wait);
+    lastRequestTime = Date.now();
 
-  try {
-    const { statusCode, body } = await request(url, {
-      method: opts.method ?? "GET",
-      headers,
-      signal: opts.signal,
-      dispatcher: agent,
-    } as Parameters<typeof request>[1]);
+    let statusCode: number;
+    let headers: Record<string, string | string[] | undefined>;
+    let text: string;
+    try {
+      const response = await request(url, {
+        method: "GET",
+        headers: DEFAULT_HEADERS,
+        headersTimeout: REQUEST_TIMEOUT_MS,
+        bodyTimeout: REQUEST_TIMEOUT_MS,
+        dispatcher: opts.dispatcher,
+      });
+      ({ statusCode, headers } = response);
+      text = await response.body.text();
+    } catch (err) {
+      throw new GoogleMapsError(`Google Maps request failed: ${err instanceof Error ? err.message : String(err)}`, 0);
+    }
 
-    if (statusCode < 200 || statusCode >= 300) {
-      const bodyText = await body.text?.() ?? "";
-      throw new GoogleMapsError(
-        `Google Maps request failed with status ${statusCode}: ${bodyText.slice(0, 200)}`,
+    if (statusCode >= 200 && statusCode < 300) return text;
+
+    if (String(headers.location ?? "").includes("/sorry/") || text.includes("/sorry/")) {
+      throw new RateLimitError(
+        `Google is asking for a CAPTCHA (status ${statusCode}). Stop for a while, then retry with fewer requests.`,
         statusCode
       );
     }
 
-    const chunks: Uint8Array[] = [];
-    const reader = body as unknown as AsyncIterable<Uint8Array>;
-    for await (const chunk of reader) {
-      chunks.push(chunk);
+    if (statusCode === 429 || statusCode === 503) {
+      const delay = retryAfterMs(headers["retry-after"]) ?? RETRY_DELAYS_MS[attempt];
+      if (attempt < RETRY_DELAYS_MS.length && delay <= MAX_RETRY_AFTER_MS) {
+        console.error(`Google returned ${statusCode}; retrying in ${Math.ceil(delay / 1000)}s...`);
+        await sleep(delay);
+        continue;
+      }
+      throw new RateLimitError(`Google is rate limiting requests (status ${statusCode}). Try again later.`, statusCode);
     }
 
-    const total = chunks.reduce((sum, c) => sum + c.length, 0);
-    const result = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      result.set(chunk, offset);
-      offset += chunk.length;
+    if (statusCode === 400 && attempt === 0) {
+      await sleep(RETRY_DELAYS_MS[0]);
+      continue;
     }
-    return result;
-  } catch (err) {
-    if (err instanceof GoogleMapsError) {
-      throw err;
-    }
-    throw new GoogleMapsError(
-      `Google Maps request failed: ${err instanceof Error ? err.message : String(err)}`,
-      0
-    );
+
+    throw new GoogleMapsError(`Google Maps request failed with status ${statusCode}`, statusCode);
   }
 }

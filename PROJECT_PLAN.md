@@ -136,7 +136,7 @@ Output formats: `--format table|json|csv`
 
 - Use `undici` or `node:http` for HTTP requests (no heavy dependencies).
 - Mimic browser headers (User-Agent, Accept-Language, etc.) based on REA evidence.
-- Handle pagination if Google returns results in pages.
+- Pagination: `!8i<offset>`, 20 per page.
 - Cache responses briefly to avoid hammering endpoints.
 - Respect robots.txt and rate limits; add `--delay` option.
 
@@ -208,20 +208,16 @@ Save `EVIDENCE.md` with:
 ## Next Steps
 
 **Completed:**
-- Phase 1: REA recon of Google Maps (browser captures, JS bundle analysis)
-- Phase 2: API contract defined (`vt/pb=` endpoint, protobuf response format)
-- Phase 3: CLI implemented (search command, table/JSON/CSV output, geocoding)
-- Phase 4: Agent skill created at `.opencode/skills/google-maps-cli/SKILL.md`
-- Phase 5: Tests written (13 tests passing), evidence preserved in `EVIDENCE.md`
-
-**Completed:**
-- Phase 1-5: REA recon, API contract, CLI implementation, agent skill, tests
-- Browser integration: `--browser` flag launches Chrome via Playwright to bypass session-context requirement
+- Phase 1-2: REA recon; `search?tbm=map` JSON contract (EVIDENCE.md §6)
+- Phase 3: CLI with table/JSON/CSV output, plain HTTP only
+- Phase 4: Agent skill
+- Phase 5: tests on real responses
+- 2026-12-05: browser transport and Playwright removed; paging beyond 20; `--ll` coordinate search; zero results distinguished from format changes; rate-limit handling; review count field corrected
 
 **Remaining:**
-1. **Details endpoint** — Wire up `/maps/rpc/` for place details lookup (discovered in REA analysis but not implemented)
-2. **Refine agent skill** — Use `opencode-skill-creator` to evaluate and optimize SKILL.md trigger descriptions
-3. **Improve DOM field extraction** — Address, hours, and other fields are noisy due to obfuscated Google class names
+1. **Details endpoint** for a single place ID.
+2. **Weekly opening hours** (only today's slot is parsed).
+3. **Refine agent skill** trigger descriptions.
 
 ---
 

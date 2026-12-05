@@ -12,10 +12,10 @@ discovered through REA reverse-engineering of the Google Maps website
 
 ## What this skill covers
 
-- `search <query> <location>` — Find businesses matching a query near a location
+- `search <query> [location]` — Find businesses matching a query in a place (Google resolves the place)
 - `details <place-id>` — Get full information for a business (placeholder)
 - Output formats: table (default), json, csv
-- Rate limits and session token requirements
+- How location is resolved, and rate limits
 - Limitations of reverse-engineered endpoints
 
 ## When to use
@@ -36,22 +36,28 @@ discovered through REA reverse-engineering of the Google Maps website
 ### Search
 
 ```
-google-maps-cli search <query> <location> [--format table|json|csv] [--limit <n>] [--browser] [--headless]
+google-maps-cli search <query> [location] [--format table|json|csv] [--limit <n>] [--hl <lang>] [--gl <region>] [--verify]
+google-maps-cli search <query> --ll <lat,lng> [--span <metres>] [options]
 ```
 
 Options:
-- `--format table|json|csv` — Output format (default: table)
-- `--limit <n>` — Maximum results (default: 20)
-- `--browser` — Use a real Chrome browser (Playwright) to bypass session-context requirement
-- `--headless` — Run browser headless (default when --browser is used)
+- `--format table|json|csv` — Output format (default: table). Use `json` for every field.
+- `--limit <n>` — Maximum results (default 20; fetched in pages of 20, one request per second)
+- `--ll <lat,lng>` — Search around coordinates (not together with a location)
+- `--span <metres>` — Map height for `--ll` (default 5000); a bias, not a boundary
+- `--hl <lang>` / `--gl <region>` — Interface language / region bias (both optional)
+- `--verify` — Cross-check the area Google resolved against OpenStreetMap; warns if >30 km apart
 
 Examples:
 ```
-google-maps-cli search "coffee" "Seattle, WA"
-google-maps-cli search "pizza" "New York, NY" --format json
-google-maps-cli search "restaurant" "Portland, OR" --format csv --limit 10
-google-maps-cli search "coffee" "Portland, OR" --browser --headless --format json
+google-maps-cli search "restaurants" "BGC"
+google-maps-cli search "coffee" "Seattle, WA" --format json
+google-maps-cli search "pizza" "Makati" --verify
 ```
+
+**Always pass a location or `--ll`.** The place becomes part of the query ("restaurants in
+BGC") and Google resolves it. Without one, Google uses the machine's IP location
+and returns places near the user, which is rarely what was asked.
 
 ### Details
 
@@ -62,54 +68,42 @@ google-maps-cli details <place-id>
 **Note:** Details lookup is not yet implemented. The `/maps/rpc/` endpoint was
 discovered in REA analysis but not wired up.
 
-## Session token requirement
+## How it works
 
-The `vt/pb=` search endpoint requires session-specific protobuf parameters
-(e.g. `!27m{timestamp}!299{timestamp}`) that are bound to a browser session.
-Without a valid session context, Google returns HTTP 400.
+The CLI calls `https://www.google.com/search?tbm=map&...&pb=...`, the endpoint the
+Google Maps web app itself uses for its result list. It returns JSON, which is
+parsed by position (index map in `EVIDENCE.md` §6). It is plain HTTP; no cookies
+or session token are needed.
 
-**Recommended approach:** Use `--browser` to launch a real Chrome browser via
-Playwright. The browser provides the required session context automatically:
+A search with no results prints "No businesses found" (exit 0). Rate limiting
+(429/503) is retried with backoff; if the CLI reports a CAPTCHA, stop and wait.
 
-```
-google-maps-cli search "coffee" "Portland, OR" --browser --headless
-```
-
-**Alternative:** Capture a session token manually with REA:
-
-1. Run REA browser capture:
-   ```
-   rea capture-browser-scenario --start-url https://www.google.com/maps/search/<query>
-   ```
-2. Extract the `27m...!299...m...` parameters from the captured URL.
-3. Pass them via `--session-token <tok>`.
+If the response is not the expected shape, the CLI exits with
+`Unexpected response from Google: ...` rather than printing guessed data. When
+that happens, re-capture with REA (see `HANDOFF.md`) and update the index map.
 
 ## Output examples
 
-### Table format
-
-```
-Search results for "coffee" (20 businesses found):
-
-placeId           | name                        | category     | rating | lat          | lng
-------------------|-----------------------------|--------------|--------|--------------|--------------
-/g/11g_nsmll      | Target                      | coffee_shop  |        | 47.608648    | -122.338791
-...
-```
-
-### JSON format
+### JSON format (abridged)
 
 ```json
 {
-  "query": "coffee",
+  "query": "restaurants in BGC",
   "totalCount": 20,
   "businesses": [
     {
-      "placeId": "/g/11g_nsmll",
-      "name": "Target",
-      "category": "coffee_shop",
-      "lat": 47.608648,
-      "lng": -122.338791
+      "placeId": "ChIJoydnpk7JlzMRnSDntlQ9zvM",
+      "name": "Tartufo Ristorante - BGC",
+      "address": "G/F, One Maridien 9th Avenue, corner 27th Street, Taguig, 1634 Metro Manila",
+      "category": "Italian restaurant",
+      "rating": 4.8,
+      "reviewCount": 2127,
+      "lat": 14.5485826,
+      "lng": 121.05055279999999,
+      "phone": "+63 917 142 2392",
+      "website": "https://facebook.com/tartuforistorante",
+      "hours": "8 AM–12 AM",
+      "openStatus": "Open · Closes 12 AM"
     }
   ]
 }
@@ -119,10 +113,10 @@ placeId           | name                        | category     | rating | lat   
 
 - Endpoints are undocumented and internal to Google — may change without notice
 - Rate limits may apply — add delays between requests
-- Session tokens are browser-bound — use `--browser` or capture fresh tokens via REA
+- Result lists end eventually (148 for "restaurants in BGC")
 - Place details, reviews, photos, directions not yet implemented
-- DOM field extraction is best-effort — Google's class names change frequently
-- Response is protobuf-encoded JSON — custom parser required for direct API calls
+- Positional JSON: indices may shift if Google changes the response (the parser fails loudly)
+- `--ll` is a bias: sparse areas return places farther away; over 200 km is an error
 
 ## Evidence
 
@@ -130,8 +124,7 @@ All reverse-engineering findings are documented in `EVIDENCE.md` in the project
 root, including:
 - Browser capture evidence (network traffic)
 - Downloaded JavaScript bundles analyzed with REA
-- The `vt/pb=` search endpoint format
-- Protobuf-encoded JSON response structure
+- The `search?tbm=map` request template and response index map (§6)
 - Limitations and unknowns
 
 ## Project location

@@ -5,3 +5,9 @@ dist/
 .DS_Store
 coverage/
 *.tsbuildinfo
+
+# Local AI conversation logs
+.claude-conversations/
+
+# Raw REA captures (large; contain request headers and location traces)
+test/fixtures/*-evidence*.json
