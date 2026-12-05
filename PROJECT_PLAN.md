@@ -214,15 +214,14 @@ Save `EVIDENCE.md` with:
 - Phase 4: Agent skill created at `.opencode/skills/google-maps-cli/SKILL.md`
 - Phase 5: Tests written (13 tests passing), evidence preserved in `EVIDENCE.md`
 
+**Completed:**
+- Phase 1-5: REA recon, API contract, CLI implementation, agent skill, tests
+- Browser integration: `--browser` flag launches Chrome via Playwright to bypass session-context requirement
+
 **Remaining:**
-1. **Browser session integration** — The `vt/pb=` endpoint requires full browser session context (cookies, TLS fingerprint). Without it, Google returns HTTP 400. Options:
-   - Integrate with Playwright to launch a browser and extract session cookies
-   - Use the `opencode-skill-creator` skill to refine the agent skill
-   - Accept the limitation and document it (done in EVIDENCE.md)
-
-2. **Details endpoint** — Wire up `/maps/rpc/` for place details lookup (discovered in REA analysis but not implemented)
-
-3. **Refine the agent skill** — Use `opencode-skill-creator` to evaluate and optimize the SKILL.md description
+1. **Details endpoint** — Wire up `/maps/rpc/` for place details lookup (discovered in REA analysis but not implemented)
+2. **Refine agent skill** — Use `opencode-skill-creator` to evaluate and optimize SKILL.md trigger descriptions
+3. **Improve DOM field extraction** — Address, hours, and other fields are noisy due to obfuscated Google class names
 
 ---
 

@@ -36,14 +36,21 @@ discovered through REA reverse-engineering of the Google Maps website
 ### Search
 
 ```
-google-maps-cli search <query> <location> [--format table|json|csv] [--limit <n>]
+google-maps-cli search <query> <location> [--format table|json|csv] [--limit <n>] [--browser] [--headless]
 ```
+
+Options:
+- `--format table|json|csv` — Output format (default: table)
+- `--limit <n>` — Maximum results (default: 20)
+- `--browser` — Use a real Chrome browser (Playwright) to bypass session-context requirement
+- `--headless` — Run browser headless (default when --browser is used)
 
 Examples:
 ```
 google-maps-cli search "coffee" "Seattle, WA"
 google-maps-cli search "pizza" "New York, NY" --format json
 google-maps-cli search "restaurant" "Portland, OR" --format csv --limit 10
+google-maps-cli search "coffee" "Portland, OR" --browser --headless --format json
 ```
 
 ### Details
@@ -58,18 +65,24 @@ discovered in REA analysis but not wired up.
 ## Session token requirement
 
 The `vt/pb=` search endpoint requires session-specific protobuf parameters
-(e.g. `!27m{timestamp}!299{timestamp}`) that are only valid for the duration of
-a browser session. Without a valid session token, Google returns HTTP 400.
+(e.g. `!27m{timestamp}!299{timestamp}`) that are bound to a browser session.
+Without a valid session context, Google returns HTTP 400.
 
-To obtain a fresh session token:
+**Recommended approach:** Use `--browser` to launch a real Chrome browser via
+Playwright. The browser provides the required session context automatically:
+
+```
+google-maps-cli search "coffee" "Portland, OR" --browser --headless
+```
+
+**Alternative:** Capture a session token manually with REA:
 
 1. Run REA browser capture:
    ```
    rea capture-browser-scenario --start-url https://www.google.com/maps/search/<query>
    ```
 2. Extract the `27m...!299...m...` parameters from the captured URL.
-3. Pass them via the `--session-token` option (when implemented) or edit the
-   session token in `src/search.ts`.
+3. Pass them via `--session-token <tok>`.
 
 ## Output examples
 
@@ -106,10 +119,10 @@ placeId           | name                        | category     | rating | lat   
 
 - Endpoints are undocumented and internal to Google — may change without notice
 - Rate limits may apply — add delays between requests
-- Session tokens expire — must be refreshed from live browser captures
-- No location geocoding — uses hardcoded default coordinates (Seattle)
+- Session tokens are browser-bound — use `--browser` or capture fresh tokens via REA
 - Place details, reviews, photos, directions not yet implemented
-- Response is protobuf-encoded JSON — custom parser required
+- DOM field extraction is best-effort — Google's class names change frequently
+- Response is protobuf-encoded JSON — custom parser required for direct API calls
 
 ## Evidence
 
