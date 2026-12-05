@@ -89,6 +89,7 @@ src/
   config.ts     # Endpoint and header configuration
 test/
   fixtures/     # REA capture evidence, the real search response, downloaded JS bundles
+skills/         # Agent skill for using this CLI
 EVIDENCE.md     # Complete reverse-engineering evidence
 PROJECT_PLAN.md # Implementation plan
 HANDOFF.md      # State, decisions and next steps for the next agent

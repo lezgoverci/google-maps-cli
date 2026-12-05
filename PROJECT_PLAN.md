@@ -112,10 +112,8 @@ Business {
 ├── test/
 │   ├── fixtures/          # Saved HAR / JSON response fixtures
 │   └── *.test.ts          # Unit tests
-├── .opencode/
-│   ├── skills/
-│   │   └── google-maps-cli/   # Agent skill for using this CLI
-│   └── commands/
+├── skills/
+│   └── google-maps-cli/   # Agent skill for using this CLI
 ├── README.md
 ├── EVIDENCE.md            # REA evidence collected during reverse engineering
 └── PROJECT_PLAN.md        # This file
@@ -148,7 +146,7 @@ Output formats: `--format table|json|csv`
 
 ### 4.1 Skill location
 
-Project-local skill at `~/projects/google-maps-cli/.opencode/skills/google-maps-cli/SKILL.md`
+Project-local skill at `~/projects/google-maps-cli/skills/google-maps-cli/SKILL.md`
 
 ### 4.2 Skill contents
 

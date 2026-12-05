@@ -1,6 +1,6 @@
 ---
 name: google-maps-cli
-description: Guidance for using the google-maps-cli reverse-engineered Google Maps business lookup CLI. Covers search, details, output formats, and limitations. Based on REA reverse-engineering evidence (see EVIDENCE.md).
+description: Find businesses on Google Maps (restaurants, cafes, shops and so on) in a named place or around coordinates, with address, rating, review count, phone, website and hours, using the local google-maps-cli. No API key needed.
 ---
 
 # google-maps-cli Skill
@@ -13,6 +13,7 @@ discovered through REA reverse-engineering of the Google Maps website
 ## What this skill covers
 
 - `search <query> [location]` — Find businesses matching a query in a place (Google resolves the place)
+- `search <query> --ll <lat,lng>` — Find businesses around coordinates
 - `details <place-id>` — Get full information for a business (placeholder)
 - Output formats: table (default), json, csv
 - How location is resolved, and rate limits
@@ -30,6 +31,23 @@ discovered through REA reverse-engineering of the Google Maps website
 - Need for guaranteed uptime or SLA (endpoints are undocumented and internal)
 - Need for place details, reviews, photos, or directions (not yet implemented)
 - Production applications requiring stable APIs
+
+## How to run it
+
+`google-maps-cli` is not installed on PATH by default. It needs Node 22 or newer. Build once, then run it with Node:
+
+```
+cd ~/projects/google-maps-cli
+npm install && npm run build
+node dist/index.js search "restaurants" "BGC" --format json
+```
+
+In the commands below, `google-maps-cli` means `node ~/projects/google-maps-cli/dist/index.js`
+(or run `npm link` in the project to get the command itself).
+
+Use `--format json` when reading results programmatically. Results go to stdout;
+status messages go to stderr, so do not merge them with `2>&1` before parsing.
+A non-zero exit code means the search failed; read the `Error:` line.
 
 ## Commands
 
@@ -58,6 +76,28 @@ google-maps-cli search "pizza" "Makati" --verify
 **Always pass a location or `--ll`.** The place becomes part of the query ("restaurants in
 BGC") and Google resolves it. Without one, Google uses the machine's IP location
 and returns places near the user, which is rarely what was asked.
+
+### Fields
+
+JSON gives each business `name`, `address`, `category`, `categories`, `rating`,
+`reviewCount`, `lat`, `lng`, `phone`, `website`, `hours`, `openStatus`,
+`placeId`, `internalId` and `knowledgeGraphId`. Any of them can be null.
+`hours` covers today only, and `openStatus` is as of the time of the search.
+CSV has fewer columns (no `categories`, `internalId`, `knowledgeGraphId`).
+The area Google resolved is printed to stderr, not included in the output.
+
+Quote multi-word arguments: `search "coffee shop" "Cebu City"`. Check the
+resolved area on stderr when a place name is ambiguous, or add `--verify`.
+
+### Errors
+
+| Message | What to do |
+|---|---|
+| `Give either a location name or --ll, not both` | Drop one |
+| `Unknown option --...` | Check `--help`; there is no browser mode |
+| `Google found nothing near ...` | No results near those coordinates; try a place name |
+| `Google is rate limiting requests` / `asking for a CAPTCHA` | Stop; do not retry in a loop |
+| `Unexpected response from Google` | The format may have changed; see `HANDOFF.md` |
 
 ### Details
 
@@ -97,7 +137,7 @@ that happens, re-capture with REA (see `HANDOFF.md`) and update the index map.
       "address": "G/F, One Maridien 9th Avenue, corner 27th Street, Taguig, 1634 Metro Manila",
       "category": "Italian restaurant",
       "rating": 4.8,
-      "reviewCount": 2127,
+      "reviewCount": 2175,
       "lat": 14.5485826,
       "lng": 121.05055279999999,
       "phone": "+63 917 142 2392",
@@ -122,8 +162,7 @@ that happens, re-capture with REA (see `HANDOFF.md`) and update the index map.
 
 All reverse-engineering findings are documented in `EVIDENCE.md` in the project
 root, including:
-- Browser capture evidence (network traffic)
-- Downloaded JavaScript bundles analyzed with REA
+- Browser capture evidence and JavaScript bundle analysis (those raw files are local only, not in git)
 - The `search?tbm=map` request template and response index map (§6)
 - Limitations and unknowns
 
