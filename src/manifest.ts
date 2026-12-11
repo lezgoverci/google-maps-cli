@@ -39,8 +39,21 @@ export const findOutput = z.object({
   businesses: z.array(business).describe("The businesses found, with the main fields only"),
 });
 
+export const locateInput = z.object({
+  place: z.string().min(1).describe('A place name, e.g. "BGC, Taguig" or "Cagayan de Oro"'),
+});
+
+export const locateOutput = z.object({
+  resultPath: z.string().describe("The full result, as JSON, relative to the run folder"),
+  place: z.string(),
+  found: z.boolean(),
+  lat: z.number().nullable(),
+  lng: z.number().nullable(),
+});
+
 export type FindInput = z.infer<typeof findInput>;
 export type FindOutput = z.infer<typeof findOutput>;
+export type LocateOutput = z.infer<typeof locateOutput>;
 
 export const manifest = {
   name: "google-maps",
@@ -52,6 +65,13 @@ export const manifest = {
       // true only when it changes something outside this machine (deploys, emails). A search only reads.
       touchesWorld: false,
       // Running it again with the same run id gives the same result and no second file.
+      retrySafe: true,
+    },
+    locate: {
+      description: "Turn a place name into latitude and longitude",
+      input: locateInput,
+      output: locateOutput,
+      touchesWorld: false,
       retrySafe: true,
     },
   },

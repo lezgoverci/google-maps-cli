@@ -1,7 +1,6 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { findInput, findOutput, type FindOutput } from "../manifest.js";
 import { searchBusinesses, type SearchOptions } from "../search.js";
+import { readSaved, RESULT_FILE, saveResult } from "./saved.js";
 
 /** What every operation receives besides its input. The caller picks the run folder. */
 export interface OperationContext {
@@ -9,8 +8,6 @@ export interface OperationContext {
   /** Absolute folder for this run's files. Created if missing. */
   runDir: string;
 }
-
-const RESULT_FILE = "result.json";
 
 /**
  * Find businesses and save the result in the run folder.
@@ -23,12 +20,10 @@ export async function find(
   deps: { fetchPage?: SearchOptions["fetchPage"] } = {}
 ): Promise<FindOutput> {
   const input = findInput.parse(rawInput);
-  const resultPath = join(ctx.runDir, RESULT_FILE);
-
-  const saved = await readSaved(resultPath);
+  const saved = await readSaved(ctx.runDir);
   if (saved) {
     if (JSON.stringify(saved.input) !== JSON.stringify(input)) {
-      throw new Error(`Run ${ctx.runId} already has a result for a different input (${resultPath}). Use a new run id.`);
+      throw new Error(`Run ${ctx.runId} already has a result for a different input (${ctx.runDir}). Use a new run id.`);
     }
     return findOutput.parse(saved.output);
   }
@@ -58,19 +53,6 @@ export async function find(
     })),
   });
 
-  // Written last, and in one move, so a half-written result.json can never be mistaken for a finished run.
-  await mkdir(ctx.runDir, { recursive: true });
-  const tmp = `${resultPath}.tmp-${process.pid}`;
-  await writeFile(tmp, JSON.stringify({ runId: ctx.runId, input, output, result }, null, 2));
-  await rename(tmp, resultPath);
+  await saveResult(ctx.runDir, { runId: ctx.runId, input, output, result });
   return output;
-}
-
-async function readSaved(path: string): Promise<{ input: unknown; output: unknown } | null> {
-  try {
-    return JSON.parse(await readFile(path, "utf8"));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw e;
-  }
 }
